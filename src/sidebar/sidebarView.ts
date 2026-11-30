@@ -14,7 +14,6 @@ import type {
 } from '../common/types';
 import type { ConfigProvider } from '../config/configuration';
 import type { StatusCenter } from '../preview/statusCenter';
-import { completionEndpoint } from '../translation/openaiProvider';
 
 export interface SidebarHtmlParts {
   nonce: string;
@@ -45,12 +44,12 @@ export function buildSidebarHtml(parts: SidebarHtmlParts): string {
 <body>
 <div class="mdt-side">
   <section class="mdt-card">
-    <h3 class="mdt-h"><i class="codicon codicon-key"></i><span id="mdt-api-title">API</span></h3>
+    <h3 class="mdt-h"><i class="codicon codicon-server"></i><span id="mdt-api-title">AI Service</span></h3>
     <div id="mdt-api-status" class="mdt-row"></div>
     <div id="mdt-api-detail" class="mdt-detail"></div>
     <div class="mdt-actions">
-      <button id="mdt-cmd-setkey" class="mdt-btn"></button>
-      <button id="mdt-cmd-clearkey" class="mdt-btn"></button>
+      <button id="mdt-cmd-configure" class="mdt-btn"></button>
+      <button id="mdt-cmd-test" class="mdt-btn"></button>
       <button id="mdt-cmd-settings" class="mdt-btn"></button>
     </div>
   </section>
@@ -82,6 +81,9 @@ export function buildSidebarHtml(parts: SidebarHtmlParts): string {
 
 interface SidebarState {
   hasApiKey: boolean;
+  requiresApiKey: boolean;
+  providerId: string;
+  providerName: string;
   apiBaseUrl: string;
   model: string;
   sourceLanguage: string;
@@ -91,11 +93,14 @@ interface SidebarState {
 }
 
 const ALLOWED_COMMANDS: ReadonlySet<string> = new Set([
-  COMMANDS.setApiKey,
-  COMMANDS.clearApiKey,
+  COMMANDS.configureService,
+  COMMANDS.testConnection,
   COMMANDS.openSettings,
   COMMANDS.translateDocument,
   COMMANDS.retranslateDocument,
+  // Kept for backwards compatibility with webviews of previous builds.
+  COMMANDS.setApiKey,
+  COMMANDS.clearApiKey,
 ]);
 
 export class SidebarViewProvider implements vscode.WebviewViewProvider {
@@ -103,6 +108,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
   private readonly disposables: vscode.Disposable[] = [];
   private readonly state: SidebarState = {
     hasApiKey: false,
+    requiresApiKey: true,
+    providerId: '',
+    providerName: '',
     apiBaseUrl: '',
     model: '',
     sourceLanguage: '',
@@ -199,12 +207,12 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
 
   private async refreshState(): Promise<void> {
     const config = this.deps.configProvider.read();
+    const provider = this.deps.configProvider.resolveProvider();
     this.state.hasApiKey = await this.deps.configProvider.hasApiKey();
-    try {
-      this.state.apiBaseUrl = completionEndpoint(config.apiBaseUrl);
-    } catch {
-      this.state.apiBaseUrl = '';
-    }
+    this.state.requiresApiKey = provider.requiresApiKey;
+    this.state.providerId = provider.id;
+    this.state.providerName = provider.name;
+    this.state.apiBaseUrl = config.apiBaseUrl;
     this.state.model = config.model;
     this.state.sourceLanguage = config.sourceLanguage;
     this.state.targetLanguage = config.targetLanguage;
@@ -215,6 +223,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     await this.post({
       type: 'init',
       hasApiKey: this.state.hasApiKey,
+      requiresApiKey: this.state.requiresApiKey,
+      providerId: this.state.providerId,
+      providerName: this.state.providerName,
       apiBaseUrl: this.state.apiBaseUrl,
       model: this.state.model,
       sourceLanguage: this.state.sourceLanguage,
@@ -230,6 +241,9 @@ export class SidebarViewProvider implements vscode.WebviewViewProvider {
     await this.post({
       type: 'config',
       hasApiKey: this.state.hasApiKey,
+      requiresApiKey: this.state.requiresApiKey,
+      providerId: this.state.providerId,
+      providerName: this.state.providerName,
       apiBaseUrl: this.state.apiBaseUrl,
       model: this.state.model,
       sourceLanguage: this.state.sourceLanguage,

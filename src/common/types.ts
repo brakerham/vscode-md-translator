@@ -115,6 +115,11 @@ export type PreviewWebviewMessage =
 export interface SidebarInitMessage {
   type: 'init';
   hasApiKey: boolean;
+  /** Whether the current provider needs an API key at all. */
+  requiresApiKey: boolean;
+  /** Effective provider (matched from the API base URL, or "Custom"). */
+  providerId: string;
+  providerName: string;
   apiBaseUrl: string;
   model: string;
   sourceLanguage: string;
@@ -138,7 +143,17 @@ export interface SidebarSelectionResult {
 }
 
 export type SidebarUpdateMessage =
-  | { type: 'config'; hasApiKey: boolean; apiBaseUrl: string; model: string; sourceLanguage: string; targetLanguage: string }
+  | {
+      type: 'config';
+      hasApiKey: boolean;
+      requiresApiKey: boolean;
+      providerId: string;
+      providerName: string;
+      apiBaseUrl: string;
+      model: string;
+      sourceLanguage: string;
+      targetLanguage: string;
+    }
   | { type: 'documentStatus'; status: SidebarDocumentStatus | null }
   | { type: 'selectionResult'; result: SidebarSelectionResult };
 

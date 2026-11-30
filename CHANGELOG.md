@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+- Redesign AI service configuration: run **Configure AI Service** to pick a provider and paste one API key; the extension fills in the API base URL and a current default model automatically.
+- Add provider presets for OpenAI, DeepSeek, Kimi (China and International), Alibaba Cloud Bailian, SiliconFlow, OpenRouter, Ollama, LM Studio and Custom, each with a verified base URL and an up-to-date default model.
+- Support local servers without API keys: Ollama and LM Studio requests are sent without an Authorization header when no key is configured.
+- Add **Test Connection** with a lightweight ping request that never sends document content.
+- Rework the Translation sidebar around the provider: current provider name, key status, Configure AI Service, Test Connection and Settings shortcuts.
+- Fix a doubled slash (`//chat/completions`) for root-path base URLs such as `https://api.deepseek.com`.
+- Keep per-endpoint API keys in SecretStorage: switching providers never overwrites or deletes another provider's key, and legacy unscoped keys are migrated to the endpoint-scoped name automatically.
+- Keep backwards compatibility: the provider is detected from the existing API base URL (unknown endpoints become Custom), models are preserved, and **Set API Key** / **Clear API Key** remain available.
+
 ## [0.1.0] — Release candidate
 
 - Read Markdown in a dedicated VS Code preview with Source, Translated and Bilingual modes.

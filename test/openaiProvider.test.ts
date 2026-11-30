@@ -95,6 +95,20 @@ describe('OpenAICompatibleProvider.translateBatch', () => {
     expect(fetchImpl.mock.calls[1][0]).toBe('https://api.example.com/v1/chat/completions');
   });
 
+  it('builds a single-slash completions URL for root-path base URLs (DeepSeek)', async () => {
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse({ translations: { s1: 'T1', s2: 'T2' } }),
+    );
+    const provider = providerWith(fetchImpl, { baseUrl: 'https://api.deepseek.com' });
+    await provider.translateBatch(entries(), ctx, { timeoutMs: 5000 });
+    expect(fetchImpl.mock.calls[0][0]).toBe('https://api.deepseek.com/chat/completions');
+
+    const slashedRoot = providerWith(fetchImpl, { baseUrl: 'https://api.deepseek.com/' });
+    await slashedRoot.translateBatch(entries(), ctx, { timeoutMs: 5000 });
+    expect(fetchImpl.mock.calls[1][0]).toBe('https://api.deepseek.com/chat/completions');
+  });
+
   it('tolerates content that is already a parsed object with a translations wrapper', async () => {
     const fetchImpl = vi.fn(async () =>
       jsonResponse({ choices: [{ message: { content: { translations: { s1: 'T1', s2: 'T2' } } } }] }),
@@ -211,6 +225,38 @@ describe('OpenAICompatibleProvider.translateBatch', () => {
     await expect(provider.translateBatch(entries(), ctx, { timeoutMs: 5000 })).rejects.toMatchObject({
       kind: 'auth',
     });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('sends no Authorization header when the endpoint does not require a key', async () => {
+    const fetchImpl = vi.fn(
+      async (_url: RequestInfo | URL, _init?: RequestInit) =>
+        jsonResponse({ translations: { s1: 'T1', s2: 'T2' } }),
+    );
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      getApiKey: async () => undefined,
+      requiresApiKey: false,
+      fetchImpl,
+    });
+    const results = await provider.translateBatch(entries(), ctx, { timeoutMs: 5000 });
+    expect(results).toHaveLength(2);
+    const init = requestInit(fetchImpl.mock.calls[0]);
+    const headers = (init.headers ?? {}) as Record<string, string>;
+    expect('Authorization' in headers).toBe(false);
+  });
+
+  it('still requires a key when the callback marks only local endpoints as keyless', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ translations: { s1: 'T1', s2: 'T2' } }));
+    const provider = new OpenAICompatibleProvider({
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      getApiKey: async () => undefined,
+      requiresApiKey: (endpoint) => !endpoint.startsWith('http://127.0.0.1:11434'),
+      fetchImpl,
+    });
+    await expect(
+      provider.translateBatch(entries(), { ...ctx, apiBaseUrl: 'https://api.openai.com/v1' }, { timeoutMs: 5000 }),
+    ).rejects.toMatchObject({ kind: 'auth' });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 

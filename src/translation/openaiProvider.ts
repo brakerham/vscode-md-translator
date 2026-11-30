@@ -19,6 +19,12 @@ export interface OpenAICompatibleProviderOptions {
   baseUrl?: string;
   /** Returns the API key from SecretStorage; must never be sent to the webview. */
   getApiKey: (endpoint: string) => Promise<string | undefined>;
+  /**
+   * Whether the endpoint requires an API key. Defaults to true. When a key
+   * is missing for a non-requiring endpoint (local Ollama / LM Studio), the
+   * request is sent without an Authorization header instead of failing.
+   */
+  requiresApiKey?: boolean | ((endpoint: string) => boolean);
   /** Injectable fetch for tests. Defaults to global fetch. */
   fetchImpl?: typeof fetch;
   /** Send response_format json_object and transparently retry without it on HTTP 400. */
@@ -39,10 +45,12 @@ export function completionEndpoint(baseUrl: string): string {
       url.username || url.password || url.search || url.hash) {
     throw new ProviderError('config', 'Use an HTTPS API URL or a local loopback HTTP URL, without credentials, query or fragment.');
   }
-  url.pathname = url.pathname.replace(/\/+$/, '');
-  if (!url.pathname.endsWith('/chat/completions')) {
-    url.pathname += '/chat/completions';
-  }
+  // Strip trailing slashes, then append the completions path. Assigning an
+  // empty pathname normalizes back to "/", so the stripped path must be kept
+  // in a variable to avoid a doubled "//chat/completions" for root-path base
+  // URLs such as https://api.deepseek.com.
+  const stripped = url.pathname.replace(/\/+$/, '');
+  url.pathname = stripped.endsWith('/chat/completions') ? stripped : `${stripped}/chat/completions`;
   return url.toString();
 }
 
@@ -74,6 +82,7 @@ export class OpenAICompatibleProvider implements TranslationProvider {
 
   private readonly baseUrl?: string;
   private readonly getApiKey: (endpoint: string) => Promise<string | undefined>;
+  private readonly requiresApiKey: (endpoint: string) => boolean;
   private readonly fetchImpl: typeof fetch;
   private readonly strictJson: boolean;
   private readonly logger?: Logger;
@@ -81,6 +90,9 @@ export class OpenAICompatibleProvider implements TranslationProvider {
   constructor(options: OpenAICompatibleProviderOptions) {
     this.baseUrl = options.baseUrl;
     this.getApiKey = options.getApiKey;
+    const requirement = options.requiresApiKey;
+    this.requiresApiKey =
+      typeof requirement === 'function' ? requirement : requirement === false ? () => false : () => true;
     this.strictJson = options.strictJson ?? true;
     this.logger = options.logger;
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -98,8 +110,8 @@ export class OpenAICompatibleProvider implements TranslationProvider {
     if (opts.signal?.aborted) throw new ProviderError('aborted', 'Request aborted');
     const url = completionEndpoint(ctx.apiBaseUrl ?? this.baseUrl ?? '');
     const key = await this.getApiKey(url);
-    if (!key) {
-      throw new ProviderError('auth', 'API key is not set. Run the "Set API Key" command.');
+    if (!key && this.requiresApiKey(url)) {
+      throw new ProviderError('auth', 'API key is not set. Run the "Configure AI Service" command.');
     }
 
     // Transparently drop response_format when the model rejects it (HTTP 400).
@@ -129,7 +141,7 @@ export class OpenAICompatibleProvider implements TranslationProvider {
 
   private async send(
     url: string,
-    key: string,
+    key: string | undefined,
     entries: ProviderBatchEntry[],
     ctx: ProviderContext,
     opts: ProviderRequestOptions,
@@ -153,9 +165,12 @@ export class OpenAICompatibleProvider implements TranslationProvider {
 
     const combined = combineAbortSignals(opts.signal, opts.timeoutMs);
     try {
+      // Local servers without authentication get no Authorization header.
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (key) headers.Authorization = `Bearer ${key}`;
       const response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+        headers,
         body: JSON.stringify(body),
         signal: combined.signal,
         redirect: 'error',

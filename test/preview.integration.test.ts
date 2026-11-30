@@ -100,6 +100,7 @@ describe('preview manager and panel lifecycle', () => {
       configProvider: {
         read: () => ({ translationMode: 'bilingual', targetLanguage: 'zh' }),
         hasApiKey: async () => true,
+        hasUsableApiKey: async () => true,
         onDidChangeSecrets: () => ({ dispose() {} }),
         toTranslateOptions: (_cfg: unknown, extra: Partial<TranslateOptions>) => ({ ...opts, ...extra }),
       },

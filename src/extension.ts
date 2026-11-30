@@ -10,9 +10,16 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { COMMANDS, EXTENSION_ID, SIDEBAR_VIEW_TYPE } from './common/constants';
+import { COMMANDS, CONFIG_KEYS, CONFIG_SECTION, EXTENSION_ID, SIDEBAR_VIEW_TYPE } from './common/constants';
 import { UserError, errorMessage } from './common/errors';
 import { ConfigProvider } from './config/configuration';
+import {
+  ServiceConfigurator,
+  type FlowInputBoxOptions,
+  type FlowQuickPickItem,
+  type FlowUI,
+  type ServiceSettingsWriter,
+} from './config/serviceConfigurator';
 import { MarkdownPipeline } from './markdown/pipeline';
 import { buildPreviewHtml } from './preview/htmlTemplate';
 import { PreviewManager } from './preview/manager';
@@ -20,6 +27,7 @@ import { StatusCenter } from './preview/statusCenter';
 import { SidebarViewProvider } from './sidebar/sidebarView';
 import { FakeProvider } from './testing/fakeProvider';
 import { PersistentTranslationCache } from './translation/cache';
+import { testConnection } from './translation/connectionTest';
 import { completionEndpoint, OpenAICompatibleProvider } from './translation/openaiProvider';
 import { TranslationService } from './translation/service';
 import { TranslationError } from './translation/types';
@@ -46,6 +54,9 @@ export function activate(context: vscode.ExtensionContext): void {
   const pipeline = new MarkdownPipeline({ logger });
   const provider = new OpenAICompatibleProvider({
     getApiKey: (endpoint) => configProvider.getApiKey(endpoint),
+    // Local servers (Ollama, LM Studio) do not need a key: no Authorization
+    // header is sent when their key is absent.
+    requiresApiKey: (endpoint) => configProvider.providerRequiresApiKey(endpoint),
     logger,
   });
   const service = new TranslationService(provider, logger);
@@ -77,6 +88,9 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand(COMMANDS.translateDocument, (uri?: vscode.Uri) => reportCommandFailure(translateDocumentCommand(uri, false))),
     vscode.commands.registerCommand(COMMANDS.retranslateDocument, (uri?: vscode.Uri) => reportCommandFailure(translateDocumentCommand(uri, true))),
     vscode.commands.registerCommand(COMMANDS.translateSelection, () => reportCommandFailure(translateSelectionCommand())),
+    vscode.commands.registerCommand(COMMANDS.configureService, () => reportCommandFailure(configureServiceCommand())),
+    vscode.commands.registerCommand(COMMANDS.testConnection, () => reportCommandFailure(testConnectionCommand())),
+    // Kept for compatibility with existing user workflows.
     vscode.commands.registerCommand(COMMANDS.setApiKey, () => reportCommandFailure(setApiKeyCommand())),
     vscode.commands.registerCommand(COMMANDS.clearApiKey, () => reportCommandFailure(clearApiKeyCommand())),
     vscode.commands.registerCommand(COMMANDS.openSettings, () => {
@@ -141,7 +155,7 @@ async function translateDocumentCommand(uri: vscode.Uri | undefined, force: bool
   const s = requireServices();
   const document = await resolveMarkdownDocument(uri);
   if (!document) return;
-  if (!(await s.configProvider.hasApiKey())) {
+  if (!(await s.configProvider.hasUsableApiKey())) {
     await showMissingKeyError();
     return;
   }
@@ -164,7 +178,7 @@ async function translateSelectionCommand(): Promise<void> {
     return;
   }
   const text = editor.document.getText(editor.selection);
-  if (!(await s.configProvider.hasApiKey())) {
+  if (!(await s.configProvider.hasUsableApiKey())) {
     await showMissingKeyError();
     return;
   }
@@ -200,6 +214,145 @@ async function translateSelectionCommand(): Promise<void> {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Configure AI Service / Test Connection                              */
+/* ------------------------------------------------------------------ */
+
+/** VS Code window adapter for the framework-free ServiceConfigurator. */
+function flowUI(): FlowUI {
+  return {
+    async showQuickPick<T extends FlowQuickPickItem>(
+      items: readonly T[],
+      options: { title?: string; placeHolder?: string },
+    ): Promise<T | undefined> {
+      const picked = await vscode.window.showQuickPick(
+        items.map((i) => ({
+          label: i.label,
+          description: i.description,
+          detail: i.detail,
+          picked: i.picked,
+        })),
+        {
+          title: options.title,
+          placeHolder: options.placeHolder,
+          ignoreFocusOut: true,
+          matchOnDescription: true,
+          matchOnDetail: true,
+        },
+      );
+      if (!picked) return undefined;
+      return items.find((i) => i.label === picked.label);
+    },
+    async showInputBox(options: FlowInputBoxOptions): Promise<string | undefined> {
+      return vscode.window.showInputBox(options);
+    },
+    async showInformationMessage(message: string): Promise<void> {
+      await vscode.window.showInformationMessage(message);
+    },
+    async showErrorMessage(message: string): Promise<void> {
+      await vscode.window.showErrorMessage(message);
+    },
+  };
+}
+
+/** Writes the three service settings in User settings (never workspace). */
+function serviceSettingsWriter(): ServiceSettingsWriter {
+  const update = async (key: string, value: string): Promise<void> => {
+    const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
+    await cfg.update(key, value, vscode.ConfigurationTarget.Global);
+  };
+  return {
+    updateProvider: (id) => update(CONFIG_KEYS.provider, id),
+    updateApiBaseUrl: (baseUrl) => update(CONFIG_KEYS.apiBaseUrl, baseUrl),
+    updateModel: (model) => update(CONFIG_KEYS.model, model),
+  };
+}
+
+async function configureServiceCommand(): Promise<void> {
+  const s = requireServices();
+  const configurator = new ServiceConfigurator({
+    ui: flowUI(),
+    settings: serviceSettingsWriter(),
+    readState: () => {
+      const config = s.configProvider.read();
+      const provider = s.configProvider.resolveProvider();
+      return { providerId: provider.id, baseUrl: config.apiBaseUrl, model: config.model };
+    },
+    getApiKey: (endpoint) => s.configProvider.getApiKey(endpoint),
+    setApiKey: (key, endpoint) => s.configProvider.setApiKey(key, endpoint),
+    onApplied: () => {
+      void s.configProvider.hasApiKey().then((has) => s.statusCenter.publishConfig({ hasApiKey: has }));
+    },
+  });
+
+  const result = await configurator.run();
+  if (result.kind !== 'applied') return;
+  const keyNote =
+    result.keyAction === 'saved'
+      ? 'API key saved.'
+      : result.keyAction === 'updated'
+        ? 'API key updated.'
+        : result.keyAction === 'kept'
+          ? 'Existing API key kept.'
+          : 'No API key needed.';
+  void vscode.window.showInformationMessage(`Configured ${result.preset.name} (${result.model}). ${keyNote}`);
+}
+
+async function testConnectionCommand(): Promise<void> {
+  const s = requireServices();
+  const config = s.configProvider.read();
+  const provider = s.configProvider.resolveProvider();
+
+  let endpoint: string;
+  try {
+    endpoint = completionEndpoint(config.apiBaseUrl);
+  } catch (err) {
+    void vscode.window.showErrorMessage(
+      err instanceof Error ? err.message : 'Set a valid API base URL before testing the connection.',
+    );
+    return;
+  }
+  if (!config.model.trim()) {
+    const choice = await vscode.window.showWarningMessage(
+      'No model is configured. Configure the AI service first.',
+      'Configure AI Service',
+    );
+    if (choice === 'Configure AI Service') await vscode.commands.executeCommand(COMMANDS.configureService);
+    return;
+  }
+
+  let apiKey: string | undefined;
+  if (provider.requiresApiKey) {
+    apiKey = await s.configProvider.getApiKey(endpoint);
+    if (!apiKey) {
+      const choice = await vscode.window.showWarningMessage(
+        `No API key is configured for ${provider.name}.`,
+        'Configure AI Service',
+      );
+      if (choice === 'Configure AI Service') await vscode.commands.executeCommand(COMMANDS.configureService);
+      return;
+    }
+  }
+
+  const timeoutMs = Math.min(Math.max(config.requestTimeout, 5000), 20000);
+  const result = await vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title: `Testing connection to ${provider.name}…` },
+    () =>
+      testConnection({
+        baseUrl: config.apiBaseUrl,
+        model: config.model,
+        apiKey,
+        timeoutMs,
+      }),
+  );
+  const message = `${provider.name}: ${result.message}`;
+  if (result.ok) {
+    void vscode.window.showInformationMessage(message);
+  } else {
+    void vscode.window.showErrorMessage(message);
+  }
+}
+
 async function setApiKeyCommand(): Promise<void> {
   const s = requireServices();
   let endpoint: string;
@@ -210,7 +363,7 @@ async function setApiKeyCommand(): Promise<void> {
   }
   const key = await vscode.window.showInputBox({
     title: 'Markdown AI Translator: Set API Key',
-    prompt: `Save the API key for ${endpoint} in VS Code SecretStorage.`,
+    prompt: `Save the API key for ${endpoint} in VS Code SecretStorage. Tip: "Configure AI Service" does this for built-in providers.`,
     password: true,
     ignoreFocusOut: true,
     placeHolder: 'sk-…',
@@ -227,15 +380,16 @@ async function setApiKeyCommand(): Promise<void> {
 
 async function clearApiKeyCommand(): Promise<void> {
   const s = requireServices();
+  const provider = s.configProvider.resolveProvider();
   const choice = await vscode.window.showWarningMessage(
-    'Clear the saved API key from SecretStorage?',
+    `Clear the saved API key for ${provider.name} from SecretStorage? Other providers keep their keys.`,
     { modal: true },
     'Clear Key',
   );
   if (choice !== 'Clear Key') return;
   await s.configProvider.clearApiKey();
   s.statusCenter.publishConfig({ hasApiKey: false });
-  void vscode.window.showInformationMessage('API key removed.');
+  void vscode.window.showInformationMessage(`API key for ${provider.name} removed.`);
 }
 
 async function resolveMarkdownDocument(uri?: vscode.Uri): Promise<vscode.TextDocument | undefined> {
@@ -261,11 +415,11 @@ async function resolveMarkdownDocument(uri?: vscode.Uri): Promise<vscode.TextDoc
 
 async function showMissingKeyError(): Promise<void> {
   const choice = await vscode.window.showErrorMessage(
-    'Markdown AI Translator: no API key configured. Set an OpenAI-compatible API key to start translating.',
-    'Set API Key',
+    'Markdown AI Translator: no API key configured for the current AI service. Configure your AI service to start translating.',
+    'Configure AI Service',
     'Open Settings',
   );
-  if (choice === 'Set API Key') await vscode.commands.executeCommand(COMMANDS.setApiKey);
+  if (choice === 'Configure AI Service') await vscode.commands.executeCommand(COMMANDS.configureService);
   else if (choice === 'Open Settings') await vscode.commands.executeCommand(COMMANDS.openSettings);
 }
 
@@ -274,7 +428,7 @@ function userMessageFor(err: unknown): string {
   if (err instanceof TranslationError) {
     switch (err.kind) {
       case 'auth':
-        return 'API key invalid or unauthorized. Run "Set API Key" and check your key.';
+        return 'API key invalid or unauthorized. Run "Configure AI Service" and check your key.';
       case 'rate-limited':
         return 'Rate limited by the API provider. Try again in a moment.';
       case 'config':

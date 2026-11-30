@@ -1,16 +1,24 @@
 /**
  * Reads extension configuration from VS Code settings and manages the API
  * key via SecretStorage. The API key is never persisted to settings.json and
- * never sent to webviews.
+ * never sent to webviews. Keys are stored per normalized completion endpoint
+ * (see ApiKeyStore), so every provider keeps its own key.
  */
 import * as vscode from 'vscode';
-import { createHash } from 'node:crypto';
 import { completionEndpoint } from '../translation/openaiProvider';
-import { CONFIG_KEYS, CONFIG_SECTION, DEFAULTS, DEFAULT_SYSTEM_PROMPT, SECRET_API_KEY } from '../common/constants';
+import { CONFIG_KEYS, CONFIG_SECTION, DEFAULTS, DEFAULT_SYSTEM_PROMPT } from '../common/constants';
 import type { TranslationMode } from '../common/types';
 import type { TranslationCache, TranslateOptions } from '../translation/types';
+import { ApiKeyStore } from './apiKeyStore';
+import {
+  endpointRequiresApiKey,
+  resolveProviderPreset,
+  type ProviderPreset,
+} from './providers';
 
 export interface AppConfig {
+  /** Last provider preset selected in the Configure AI Service flow ('' = never). */
+  provider: string;
   apiBaseUrl: string;
   model: string;
   sourceLanguage: string;
@@ -47,8 +55,10 @@ export class ConfigProvider {
   readonly onDidChangeSecrets = this.onDidChangeSecretsEmitter.event;
 
   private readonly disposables: vscode.Disposable[] = [];
+  private readonly keys: ApiKeyStore;
 
   constructor(private readonly secrets: vscode.SecretStorage) {
+    this.keys = new ApiKeyStore(secrets, () => completionEndpoint(this.read().apiBaseUrl));
     this.disposables.push(
       vscode.workspace.onDidChangeConfiguration((e) => {
         if (e.affectsConfiguration(CONFIG_SECTION)) {
@@ -63,6 +73,7 @@ export class ConfigProvider {
   read(): AppConfig {
     const cfg = vscode.workspace.getConfiguration(CONFIG_SECTION);
     return {
+      provider: cfg.get<string>(CONFIG_KEYS.provider) || '',
       apiBaseUrl: cfg.get<string>(CONFIG_KEYS.apiBaseUrl) || DEFAULTS.apiBaseUrl,
       model: cfg.get<string>(CONFIG_KEYS.model) || DEFAULTS.model,
       sourceLanguage: cfg.get<string>(CONFIG_KEYS.sourceLanguage) || DEFAULTS.sourceLanguage,
@@ -99,14 +110,34 @@ export class ConfigProvider {
     };
   }
 
-  private apiKeyName(endpoint: string): string {
-    return `${SECRET_API_KEY}.${createHash('sha256').update(endpoint).digest('hex')}`;
+  /**
+   * The effective provider for the current configuration: identified from
+   * the API base URL (legacy configurations migrate for free), falling back
+   * to the Custom preset when the URL does not match any built-in provider.
+   */
+  resolveProvider(): ProviderPreset {
+    return resolveProviderPreset(this.read().apiBaseUrl);
+  }
+
+  /** Whether the current provider requires an API key at all. */
+  isApiKeyRequired(): boolean {
+    return this.resolveProvider().requiresApiKey;
+  }
+
+  /**
+   * Whether an endpoint (possibly the completion URL) needs an API key.
+   * Used by the request client: local Ollama/LM Studio servers get requests
+   * without an Authorization header.
+   */
+  providerRequiresApiKey(endpoint: string): boolean {
+    return endpointRequiresApiKey(endpoint);
   }
 
   async getApiKey(endpoint?: string): Promise<string | undefined> {
-    return this.secrets.get(this.apiKeyName(endpoint ?? completionEndpoint(this.read().apiBaseUrl)));
+    return this.keys.get(endpoint);
   }
 
+  /** True when an API key is saved for the current endpoint. */
   async hasApiKey(): Promise<boolean> {
     try {
       return Boolean(await this.getApiKey());
@@ -115,13 +146,22 @@ export class ConfigProvider {
     }
   }
 
-  async setApiKey(key: string, endpoint: string): Promise<void> {
-    await this.secrets.store(this.apiKeyName(endpoint), key.trim());
+  /**
+   * True when the current provider is ready to send requests: either a key
+   * is saved, or the provider is a local server that needs no key.
+   */
+  async hasUsableApiKey(): Promise<boolean> {
+    if (!this.isApiKeyRequired()) return true;
+    return this.hasApiKey();
   }
 
+  async setApiKey(key: string, endpoint: string): Promise<void> {
+    await this.keys.set(key, endpoint);
+  }
+
+  /** Removes the key of the current endpoint (other providers keep theirs). */
   async clearApiKey(): Promise<void> {
-    await this.secrets.delete(this.apiKeyName(completionEndpoint(this.read().apiBaseUrl)));
-    await this.secrets.delete(SECRET_API_KEY);
+    await this.keys.clear();
   }
 
   dispose(): void {

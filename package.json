@@ -58,6 +58,18 @@
         "category": "%command.category%"
       },
       {
+        "command": "markdownAiTranslator.configureService",
+        "title": "%command.configureService%",
+        "category": "%command.category%",
+        "icon": "$(server)"
+      },
+      {
+        "command": "markdownAiTranslator.testConnection",
+        "title": "%command.testConnection%",
+        "category": "%command.category%",
+        "icon": "$(plug)"
+      },
+      {
         "command": "markdownAiTranslator.setApiKey",
         "title": "%command.setApiKey%",
         "category": "%command.category%"
@@ -100,6 +112,12 @@
         {
           "command": "markdownAiTranslator.translateSelection",
           "when": "resourceLangId == markdown && editorHasSelection"
+        },
+        {
+          "command": "markdownAiTranslator.configureService"
+        },
+        {
+          "command": "markdownAiTranslator.testConnection"
         }
       ]
     },
@@ -125,35 +143,67 @@
     "configuration": {
       "title": "%config.title%",
       "properties": {
+        "markdownAiTranslator.provider": {
+          "type": "string",
+          "default": "",
+          "order": 1,
+          "markdownDescription": "%config.provider%",
+          "enum": [
+            "",
+            "openai",
+            "deepseek",
+            "kimi-cn",
+            "kimi-intl",
+            "aliyun-bailian",
+            "siliconflow",
+            "openrouter",
+            "ollama",
+            "lmstudio",
+            "custom"
+          ],
+          "enumDescriptions": [
+            "%config.provider.unset%",
+            "%config.provider.openai%",
+            "%config.provider.deepseek%",
+            "%config.provider.kimi-cn%",
+            "%config.provider.kimi-intl%",
+            "%config.provider.aliyun-bailian%",
+            "%config.provider.siliconflow%",
+            "%config.provider.openrouter%",
+            "%config.provider.ollama%",
+            "%config.provider.lmstudio%",
+            "%config.provider.custom%"
+          ]
+        },
         "markdownAiTranslator.apiBaseUrl": {
           "type": "string",
           "default": "https://api.openai.com/v1",
-          "order": 1,
+          "order": 2,
           "markdownDescription": "%config.apiBaseUrl%",
           "scope": "machine"
         },
         "markdownAiTranslator.model": {
           "type": "string",
-          "default": "gpt-4o-mini",
-          "order": 2,
+          "default": "gpt-5.6-mini",
+          "order": 3,
           "markdownDescription": "%config.model%"
         },
         "markdownAiTranslator.sourceLanguage": {
           "type": "string",
           "default": "auto",
-          "order": 3,
+          "order": 4,
           "markdownDescription": "%config.sourceLanguage%"
         },
         "markdownAiTranslator.targetLanguage": {
           "type": "string",
           "default": "简体中文",
-          "order": 4,
+          "order": 5,
           "markdownDescription": "%config.targetLanguage%"
         },
         "markdownAiTranslator.systemPrompt": {
           "type": "string",
           "default": "You are a professional technical documentation translator.\nTranslate the given technical documentation text from {sourceLanguage} to {targetLanguage}.\n\nRequirements:\n1. Translate accurately and faithfully; never omit any information present in the source text.\n2. Never add explanations, comments, or content that is not in the source text.\n3. Preserve the technical semantics of the original text.\n4. Preserve technical terms, API names, function names, variable names, project names, and product names as-is.\n5. Preserve all Markdown inline markup exactly, including inline code spans, emphasis, and links.\n6. Never translate or alter inline code, URLs, file paths, HTML tags, math formulas, or code blocks.\n7. For important technical terms, you may keep the original English term in parentheses at first occurrence.\n8. Keep the tone professional and consistent with technical documentation conventions.",
-          "order": 5,
+          "order": 6,
           "markdownDescription": "%config.systemPrompt%",
           "editPresentation": "multilineText"
         },
@@ -162,13 +212,13 @@
           "default": 0.3,
           "minimum": 0,
           "maximum": 2,
-          "order": 6,
+          "order": 7,
           "markdownDescription": "%config.temperature%"
         },
         "markdownAiTranslator.translationMode": {
           "type": "string",
           "default": "translated",
-          "order": 7,
+          "order": 8,
           "markdownDescription": "%config.translationMode%",
           "enum": [
             "translated",
@@ -186,7 +236,7 @@
           "default": 60000,
           "minimum": 5000,
           "maximum": 600000,
-          "order": 8,
+          "order": 9,
           "markdownDescription": "%config.requestTimeout%"
         },
         "markdownAiTranslator.maxConcurrency": {
@@ -194,7 +244,7 @@
           "default": 3,
           "minimum": 1,
           "maximum": 8,
-          "order": 9,
+          "order": 10,
           "markdownDescription": "%config.maxConcurrency%"
         },
         "markdownAiTranslator.maxTokensPerRequest": {
@@ -202,7 +252,7 @@
           "default": 4000,
           "minimum": 200,
           "maximum": 30000,
-          "order": 10,
+          "order": 11,
           "markdownDescription": "%config.maxTokensPerRequest%"
         },
         "markdownAiTranslator.maxRetries": {
@@ -210,13 +260,13 @@
           "default": 2,
           "minimum": 0,
           "maximum": 5,
-          "order": 11,
+          "order": 12,
           "markdownDescription": "%config.maxRetries%"
         },
         "markdownAiTranslator.cacheEnabled": {
           "type": "boolean",
           "default": true,
-          "order": 12,
+          "order": 13,
           "markdownDescription": "%config.cacheEnabled%"
         },
         "markdownAiTranslator.cacheTtlDays": {
@@ -224,7 +274,7 @@
           "default": 30,
           "minimum": 1,
           "maximum": 365,
-          "order": 13,
+          "order": 14,
           "markdownDescription": "%config.cacheTtlDays%"
         }
       }

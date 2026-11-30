@@ -276,7 +276,7 @@ export class TranslationPreviewPanel {
   private async onWebviewReady(): Promise<void> {
     if (this.initSent) return;
     this.initSent = true;
-    this.hasApiKey = await this.deps.configProvider.hasApiKey();
+    this.hasApiKey = await this.deps.configProvider.hasUsableApiKey();
 
     let sourceHtml = '';
     try {
@@ -306,14 +306,14 @@ export class TranslationPreviewPanel {
   }
 
   private async pushConfig(): Promise<void> {
-    this.hasApiKey = await this.deps.configProvider.hasApiKey();
+    this.hasApiKey = await this.deps.configProvider.hasUsableApiKey();
     await this.post({ type: 'config', hasApiKey: this.hasApiKey, mode: this.mode });
   }
 
   private async translateSelection(text: string): Promise<string> {
     const config = this.deps.configProvider.read();
-    if (!(await this.deps.configProvider.hasApiKey())) {
-      throw new UserError('No API key configured. Run the "Markdown AI Translator: Set API Key" command first.');
+    if (!(await this.deps.configProvider.hasUsableApiKey())) {
+      throw new UserError('No API key configured. Run the "Markdown AI Translator: Configure AI Service" command first.');
     }
     if (this.disposed) throw new UserError('Preview closed.');
     this.selectionAbort?.abort();
@@ -413,7 +413,7 @@ export class TranslationPreviewPanel {
     if (err instanceof TranslationError) {
       switch (err.kind) {
         case 'auth':
-          return 'API key invalid or unauthorized. Run "Set API Key" and check your key.';
+          return 'API key invalid or unauthorized. Run "Configure AI Service" and check your key.';
         case 'rate-limited':
           return 'Rate limited by the API provider. Try again in a moment.';
         case 'config':

@@ -11,6 +11,9 @@ const api = acquireVsCodeApi();
 
 interface SidebarState {
   hasApiKey: boolean;
+  requiresApiKey: boolean;
+  providerId: string;
+  providerName: string;
   apiBaseUrl: string;
   model: string;
   sourceLanguage: string;
@@ -37,13 +40,14 @@ let lang = 'en';
 
 const STRINGS: Record<string, Record<string, string>> = {
   en: {
-    api: 'API',
+    aiService: 'AI Service',
     document: 'Document',
     selection: 'Selection',
     keySet: 'API key: configured',
     keyMissing: 'API key: not configured',
-    setKey: 'Set API Key',
-    clearKey: 'Clear Key',
+    keyNotRequired: 'API key: not required (local)',
+    configure: 'Configure AI Service',
+    test: 'Test Connection',
     settings: 'Settings',
     noDocument: 'No active translation.',
     translate: 'Translate Document',
@@ -60,13 +64,14 @@ const STRINGS: Record<string, Record<string, string>> = {
     idle: 'Idle',
   },
   'zh-cn': {
-    api: 'API',
+    aiService: 'AI 服务',
     document: '文档',
     selection: '划词翻译',
     keySet: 'API Key：已配置',
     keyMissing: 'API Key：未配置',
-    setKey: '设置 API Key',
-    clearKey: '清除 Key',
+    keyNotRequired: 'API Key：无需配置（本地服务）',
+    configure: '配置 AI 服务',
+    test: '测试连接',
     settings: '设置',
     noDocument: '暂无进行中的翻译。',
     translate: '翻译当前文档',
@@ -93,11 +98,11 @@ function applyStrings(): void {
     const el = $(id);
     if (el) el.textContent = t(key);
   };
-  set('mdt-api-title', 'api');
+  set('mdt-api-title', 'aiService');
   set('mdt-doc-title', 'document');
   set('mdt-sel-title', 'selection');
-  set('mdt-cmd-setkey', 'setKey');
-  set('mdt-cmd-clearkey', 'clearKey');
+  set('mdt-cmd-configure', 'configure');
+  set('mdt-cmd-test', 'test');
   set('mdt-cmd-settings', 'settings');
   set('mdt-cmd-translate', 'translate');
   set('mdt-cmd-retranslate', 'retranslate');
@@ -108,6 +113,8 @@ function applyStrings(): void {
 
 interface ApiInfo {
   hasApiKey: boolean;
+  requiresApiKey: boolean;
+  providerName: string;
   apiBaseUrl: string;
   model: string;
   sourceLanguage: string;
@@ -117,8 +124,18 @@ interface ApiInfo {
 function renderApi(state: ApiInfo): void {
   const status = $('mdt-api-status');
   if (!status) return;
-  status.textContent = state.hasApiKey ? t('keySet') : t('keyMissing');
-  status.className = `mdt-row ${state.hasApiKey ? 'mdt-ok' : 'mdt-bad'}`;
+  let keyText: string;
+  let ok = true;
+  if (!state.requiresApiKey) {
+    keyText = t('keyNotRequired');
+  } else if (state.hasApiKey) {
+    keyText = t('keySet');
+  } else {
+    keyText = t('keyMissing');
+    ok = false;
+  }
+  status.textContent = `${state.providerName || 'Custom'} · ${keyText}`;
+  status.className = `mdt-row ${ok ? 'mdt-ok' : 'mdt-bad'}`;
   const detail = $('mdt-api-detail');
   if (detail) {
     detail.textContent = state.model
@@ -191,8 +208,8 @@ async function copySelection(): Promise<void> {
 
 function bindCommands(): void {
   const map: Record<string, string> = {
-    'mdt-cmd-setkey': 'markdownAiTranslator.setApiKey',
-    'mdt-cmd-clearkey': 'markdownAiTranslator.clearApiKey',
+    'mdt-cmd-configure': 'markdownAiTranslator.configureService',
+    'mdt-cmd-test': 'markdownAiTranslator.testConnection',
     'mdt-cmd-settings': 'markdownAiTranslator.openSettings',
     'mdt-cmd-translate': 'markdownAiTranslator.translateDocument',
     'mdt-cmd-retranslate': 'markdownAiTranslator.retranslateDocument',

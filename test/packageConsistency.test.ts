@@ -9,6 +9,7 @@ import {
   EXTENSION_ID,
   SIDEBAR_VIEW_TYPE,
 } from '../src/common/constants';
+import { PROVIDER_PRESETS } from '../src/config/providers';
 
 // Tests run with the project root as the working directory (npm scripts).
 const root = process.cwd();
@@ -65,6 +66,18 @@ describe('package.json consistency', () => {
       type: 'webview',
     }));
     expect(props[CONFIG_SECTION + '.apiBaseUrl']).toMatchObject({ scope: 'machine' });
+  });
+
+  it('declares every provider preset id in the provider setting enum', () => {
+    const providerProp = props[CONFIG_SECTION + '.provider'] as { enum?: string[] };
+    expect(providerProp?.enum).toEqual(['', ...PROVIDER_PRESETS.map((p) => p.id)]);
+  });
+
+  it('shows Configure AI Service and Test Connection in the command palette', () => {
+    const palette = pkg.contributes?.menus?.commandPalette ?? [];
+    for (const command of [COMMANDS.configureService, COMMANDS.testConnection]) {
+      expect(palette.some((i: { command: string }) => i.command === command)).toBe(true);
+    }
   });
 
   it('references an existing activity bar icon', () => {

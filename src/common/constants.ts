@@ -14,12 +14,15 @@ export const COMMANDS = {
   translateDocument: 'markdownAiTranslator.translateDocument',
   retranslateDocument: 'markdownAiTranslator.retranslateDocument',
   translateSelection: 'markdownAiTranslator.translateSelection',
+  configureService: 'markdownAiTranslator.configureService',
+  testConnection: 'markdownAiTranslator.testConnection',
   setApiKey: 'markdownAiTranslator.setApiKey',
   clearApiKey: 'markdownAiTranslator.clearApiKey',
   openSettings: 'markdownAiTranslator.openSettings',
 } as const;
 
 export const CONFIG_KEYS = {
+  provider: 'provider',
   apiBaseUrl: 'apiBaseUrl',
   model: 'model',
   sourceLanguage: 'sourceLanguage',
@@ -37,7 +40,7 @@ export const CONFIG_KEYS = {
 
 export const DEFAULTS = {
   apiBaseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
+  model: 'gpt-5.6-mini',
   sourceLanguage: 'auto',
   targetLanguage: '简体中文',
   temperature: 0.3,
